@@ -126,18 +126,6 @@ To run the standalone stint distribution script:
 python stints.py
 ```
 This runs using standard library Python modules with zero external pip dependencies.
-
----
-
-## Optional OpenAI Fallback
-
-If you want to use OpenAI instead of running Ollama locally:
-1. Create a file named `openAI_key.txt` in the root folder.
-2. Paste your OpenAI API key inside.
-3. Start the application without Ollama running. It will detect the key and switch to GPT-4o.
-
-*(Note: `openAI_key.txt` is in `.gitignore` and is never committed to Git).*
-
 ---
 
 ## Example Queries
