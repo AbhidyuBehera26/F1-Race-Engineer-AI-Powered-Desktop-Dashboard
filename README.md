@@ -39,9 +39,9 @@ The application has a split-pane interface:
 ## Technical Details
 
 ### Telemetry & Brake Sensor Data
-Public Formula 1 timing feeds (FastF1 and the FIA live timing stream) provide speed in km/h and throttle as a percentage (0–100%). However, hydraulic brake line pressure (bar/PSI) is kept private by teams. Public feeds only broadcast a binary brake signal: `0` (off) or `100` (on). 
+Public Formula 1 timing feeds (FastF1 and the FIA live timing stream) provide speed in km/h (`74`–`319` km/h on Spa Lap 44) and throttle as a percentage (`0–100%`), while hydraulic brake line pressure (bar/PSI) is kept private by teams. Checking the `386` sensor samples in `app/backend/perez_lap44_telemetry.csv` (and FastF1's boolean `car_data['Brake']` column) confirmed that `Brake_pct` only ever takes two values: `0` (off) or `100` (on).
 
-The telemetry panel plots this as a stepped square trace (`matplotlib.pyplot.step(..., where='post')`) rather than an interpolated curve, accurately showing the 8 braking zones across Spa-Francorchamps.
+To avoid plotting a misleading interpolated curve, I built a FastF1 + pandas pipeline (`app/backend/telemetry.py`) that caches the session in `f1_cache/` (with `perez_lap44_telemetry.csv` as an offline fallback) and plots speed, throttle, and brake as a stepped square trace (`matplotlib.pyplot.step(..., where='post')`), clearly showing the 8 braking zones across Spa-Francorchamps.
 
 ### 2024 Belgian GP Stint Distribution
 The included `stints.py` script queries the OpenF1 session API (`session_key=9574`) and computes stint lengths across all 58 driver stints from the 2024 Belgian Grand Prix:
@@ -134,3 +134,18 @@ This runs using standard library Python modules with zero external pip dependenc
 - **"Best aero for Monza?"** — Returns low-drag rear wing recommendations (2° to 4° angle).
 - **"Analyse the brake zones"** — Explains the braking points on the telemetry plot, including the Bus Stop chicane and La Source.
 - **"Tyres for Monza?"** — Indicates that tyre allocations for Monza are not documented in the local reference notes.
+
+---
+
+## Evaluation
+
+To check whether the circuit guards and Python tyre calculations actually stopped the 8B model from guessing numbers, I tested 12 questions (undocumented-tyre circuits, unlisted circuits, Spa tyres, aero, and braking) on local `llama3.1:8b` before and after adding the safeguards:
+
+- **Before (`.backup/engineer.py.original`):** 2/12 passed, 10/12 failed (the model invented tyre compounds and PSI values on all 9 tyre questions).
+- **After (`app/backend/engineer.py`):** 10/12 passed, 2/12 failed.
+
+You can run the current checks yourself with Ollama running:
+
+```bash
+python eval_safeguards.py
+```
