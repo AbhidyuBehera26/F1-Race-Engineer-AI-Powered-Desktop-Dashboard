@@ -69,24 +69,24 @@ When querying tyre information for Spa, `engineer.py` fetches the live track sur
 F1-Race-Engineer-AI-Powered-Desktop-Dashboard/
 ├── app/
 │   ├── backend/
-│   │   ├── engineer.py              # LLM worker thread, weather lookup & tyre calculations
-│   │   ├── telemetry.py             # Telemetry worker thread & Matplotlib chart generation
-│   │   ├── weather.py               # Open-Meteo API helper for circuit coordinates
+│   │   ├── engineer.py               # LLM worker thread, weather lookup & tyre calculations
+│   │   ├── telemetry.py              # Telemetry worker thread & Matplotlib chart generation
+│   │   ├── weather.py                # Open-Meteo API helper for circuit coordinates
 │   │   └── perez_lap44_telemetry.csv # Offline telemetry cache (386 sensor points, Perez Lap 44)
 │   ├── ui/
-│   │   ├── chat_panel.py            # Chat interface with quick-action prompt buttons
-│   │   ├── dashboard.py             # Main window layout with QSplitter
-│   │   ├── telemetry_panel.py       # Telemetry viewer panel
-│   │   └── styles.qss               # Dark-mode stylesheet
-│   ├── knowledge_base.txt           # Circuit setup heuristics & tyre compound reference
-│   ├── main.py                      # Application bootstrap and window initialization
-│   └── telemetry_graph.png          # Generated telemetry chart
-├── f1_cache/
-│   └── belgian_gp_2024_stints.json  # Cached OpenF1 stint dataset
-├── .gitignore                       # Git ignore rules for caches and keys
-├── requirements.txt                 # Python package requirements
-├── run.py                           # Application entry launcher
-└── stints.py                        # Standalone stint analysis script
+│   │   ├── chat_panel.py             # Chat interface with quick-action prompt buttons
+│   │   ├── dashboard.py              # Main window layout with QSplitter
+│   │   ├── telemetry_panel.py        # Telemetry viewer panel
+│   │   └── styles.qss                # Dark-mode stylesheet
+│   ├── knowledge_base.txt            # Circuit setup heuristics & tyre compound reference
+│   └── main.py                       # Application bootstrap and window initialization
+├── .gitignore                        # Git ignore rules for caches and keys
+├── Dockerfile                        # Container definition (Python 3.11 + Xvfb for headless Qt)
+├── docker-compose.yml                # Multi-container setup (Ollama + dashboard app)
+├── eval_safeguards.py                # 12-question safeguard evaluation script
+├── requirements.txt                  # Python package requirements
+├── run.py                            # Application entry launcher
+└── stints.py                         # Standalone stint analysis script
 ```
 
 ---
@@ -141,10 +141,10 @@ This runs using standard library Python modules with zero external pip dependenc
 
 To check whether the circuit guards and Python tyre calculations actually stopped the 8B model from guessing numbers, I tested 12 questions (undocumented-tyre circuits, unlisted circuits, Spa tyres, aero, and braking) on local `llama3.1:8b` before and after adding the safeguards:
 
-- **Before (`.backup/engineer.py.original`):** 2/12 passed, 10/12 failed (the model invented tyre compounds and PSI values on all 9 tyre questions).
+- **Before (original prompt-only version):** 2/12 passed, 10/12 failed (the model invented tyre compounds and PSI values on all 9 tyre questions).
 - **After (`app/backend/engineer.py`):** 10/12 passed, 2/12 failed.
 
-You can run the current checks yourself with Ollama running:
+You can run the checks yourself with Ollama running:
 
 ```bash
 python eval_safeguards.py
