@@ -253,12 +253,13 @@ class ChatPanel(QWidget):
 
         # Start background worker thread
         self.worker_thread = LLMWorkerThread(message, self._history.copy())
-        
+        self._history.append({"role": "user", "content": message})
+
         # Connect thread signals
         self.worker_thread.finished.connect(self._on_response)
         self.worker_thread.status_updated.connect(self._on_status)
         self.worker_thread.error_occurred.connect(self._on_error)
-        
+
         self.worker_thread.start()
 
     def _on_status(self, message: str):
