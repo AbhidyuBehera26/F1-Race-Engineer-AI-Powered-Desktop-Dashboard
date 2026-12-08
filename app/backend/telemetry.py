@@ -30,13 +30,13 @@ class TelemetryThread(QThread):
         try:
             print("Fetching telemetry data...")
             self.status_updated.emit('Loading session telemetry...')
-            
+
             # Fetch telemetry dataframe and fastest lap info
             df, driver, lap_time = self._fetch_telemetry()
-            
+
             self.status_updated.emit('Generating chart...')
             self._render_chart(df, driver, lap_time)
-            
+
             # Send file path back to UI
             self.finished.emit(str(GRAPH_PATH))
             print("Finished generating telemetry!")
@@ -58,15 +58,13 @@ class TelemetryThread(QThread):
 
             fastest = session.laps.pick_fastest()
             driver = fastest['Driver']
-            
+
             lap_time = 'N/A'
             if pd.notna(fastest['LapTime']):
-                parts = str(fastest['LapTime']).split('.')
-                if len(parts) >= 2:
-                    lap_time = parts[-2]
-                else:
-                    lap_time = str(fastest['LapTime'])
-            
+                # LapTime is a Timedelta; format as m:ss.mmm (e.g. 1:44.701)
+                minutes, seconds = divmod(fastest['LapTime'].total_seconds(), 60)
+                lap_time = f"{int(minutes)}:{seconds:06.3f}"
+
             car_data = fastest.get_car_data().add_distance()
             df = pd.DataFrame({
                 'Distance_m': car_data['Distance'],
@@ -89,7 +87,7 @@ class TelemetryThread(QThread):
 
     def _render_chart(self, df: pd.DataFrame, driver: str, lap_time: str):
         mplstyle.use('dark_background')
-        
+
         fig, axes = plt.subplots(3, 1, figsize=(14, 9), sharex=True, facecolor='#0f0f0f')
         fig.subplots_adjust(hspace=0.08, left=0.08, right=0.97, top=0.92, bottom=0.08)
 
