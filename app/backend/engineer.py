@@ -167,10 +167,13 @@ def search_knowledge_base(query: str) -> str:
     # If a specific circuit is in the query, restrict search to that circuit's notes
     if target_circuit:
         circuit_section = _find_circuit_section(target_circuit, sections)
-        
-        # If circuit has no section documented at all
+
+        # If circuit has no section documented at all: tyre questions get the notice,
+        # anything else falls through to the general keyword search below
         if circuit_section is None:
-            return f"No notes documented for {target_circuit.capitalize()}."
+            if _is_tyre_query(query_lower):
+                return f"No notes documented for {target_circuit.capitalize()}."
+            return _keyword_search(query_lower, sections)
 
         # If it's Spa and asking about tyres
         if target_circuit == 'spa' and _is_tyre_query(query_lower):
@@ -191,6 +194,11 @@ def search_knowledge_base(query: str) -> str:
         return circuit_section
 
     # Default keyword search for general setup, aero, or race strategy queries
+    return _keyword_search(query_lower, sections)
+
+
+def _keyword_search(query_lower: str, sections: list) -> str:
+    # Return the two sections sharing the most words with the query
     query_words = set(re.sub(r'[^\w\s]', '', query_lower).split())
     scored = []
     for s in sections:
@@ -230,13 +238,14 @@ def _detect_backend() -> tuple:
     # Use local Ollama (Llama 3.1) if it is running, otherwise use OpenAI
     from openai import OpenAI
 
-    # Try local Ollama
+    # Try Ollama (OLLAMA_HOST is set to http://ollama:11434 in docker-compose)
+    ollama_host = os.environ.get('OLLAMA_HOST', 'http://localhost:11434').rstrip('/')
     try:
-        r = requests.get('http://localhost:11434/api/tags', timeout=2)
+        r = requests.get(f'{ollama_host}/api/tags', timeout=2)
         if r.status_code == 200:
             print("Found local Ollama server. Using Llama 3.1...")
             return (
-                OpenAI(base_url='http://localhost:11434/v1', api_key='ollama'),
+                OpenAI(base_url=f'{ollama_host}/v1', api_key='ollama'),
                 'llama3.1:8b',
                 'Ollama (Llama 3.1 8B - Local)'
             )
@@ -273,7 +282,7 @@ def _dispatch_tool(name: str, arguments_str: str, status_cb=None) -> str:
         return get_track_weather(args.get('track_name', ''))
     elif name == 'search_knowledge_base':
         return search_knowledge_base(args.get('query', ''))
-        
+
     return json.dumps({"error": f"Unknown tool: {name}"})
 
 
@@ -305,7 +314,7 @@ def get_ai_response(message: str, history: list, status_callback=None) -> tuple[
         # Check if the LLM wants to run functions
         if choice.finish_reason == 'tool_calls' and choice.message.tool_calls:
             print(f"LLM requested tool calls: {choice.message.tool_calls}")
-            
+
             tool_calls_list = []
             for tc in choice.message.tool_calls:
                 tool_calls_list.append({
@@ -316,21 +325,21 @@ def get_ai_response(message: str, history: list, status_callback=None) -> tuple[
                         "arguments": tc.function.arguments
                     }
                 })
-            
+
             messages.append({
                 "role": "assistant",
                 "content": choice.message.content,
                 "tool_calls": tool_calls_list
             })
-            
+
             # Execute tools one by one
             for tc in choice.message.tool_calls:
                 tool_name = tc.function.name
                 tool_args = tc.function.arguments
-                
+
                 print("tool:", tool_name, tool_args)
                 tool_result = _dispatch_tool(tool_name, tool_args, status_callback)
-                
+
                 # Deterministic check: if circuit tyres are not documented, return notice directly
                 if tool_result.startswith("NOTE: No tyre compound allocation or starting pressures are documented for"):
                     clean_msg = tool_result.replace("NOTE: ", "").strip()
@@ -368,7 +377,7 @@ class LLMWorkerThread(QThread):
     def run(self):
         try:
             response, backend = get_ai_response(
-                self.message, 
+                self.message,
                 self.history,
                 status_callback=self.status_updated.emit
             )
