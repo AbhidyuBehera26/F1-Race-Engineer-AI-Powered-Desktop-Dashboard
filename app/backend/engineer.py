@@ -3,6 +3,7 @@ import os
 import re
 import requests
 from pathlib import Path
+from urllib.parse import urlparse
 from PyQt6.QtCore import QThread, pyqtSignal
 from app.backend.weather import get_track_weather
 
@@ -68,14 +69,18 @@ TOOLS = [
 
 CIRCUITS = [
     'spa', 'monza', 'silverstone', 'bahrain', 'monaco',
-    'suzuka', 'interlagos', 'barcelona', 'nurburgring'
+    'suzuka', 'interlagos', 'barcelona', 'nurburgring', 'australia'
 ]
 
+def _extract_target_circuits(query_lower: str) -> list[str]:
+    return [
+        circuit for circuit in CIRCUITS
+        if re.search(rf'\b{circuit}\b', query_lower)  # whole word: "spanish" is not Spa
+    ]
+
 def _extract_target_circuit(query_lower: str) -> str | None:
-    for circuit in CIRCUITS:
-        if circuit in query_lower:
-            return circuit
-    return None
+    matches = _extract_target_circuits(query_lower)
+    return matches[0] if matches else None
 
 def _is_tyre_query(query_lower: str) -> bool:
     keywords = ['tyre', 'tyres', 'tire', 'tires', 'typr', 'compound', 'pressure', 'psi', 'rubber']
@@ -162,36 +167,41 @@ def search_knowledge_base(query: str) -> str:
     query_lower = query.lower()
     sections = re.split(r'\n(?=## )', content)
 
-    target_circuit = _extract_target_circuit(query_lower)
+    target_circuits = _extract_target_circuits(query_lower)
+    is_tyre = _is_tyre_query(query_lower)
 
-    # If a specific circuit is in the query, restrict search to that circuit's notes
-    if target_circuit:
-        circuit_section = _find_circuit_section(target_circuit, sections)
-
-        # If circuit has no section documented at all: tyre questions get the notice,
-        # anything else falls through to the general keyword search below
-        if circuit_section is None:
-            if _is_tyre_query(query_lower):
-                return f"No notes documented for {target_circuit.capitalize()}."
-            return _keyword_search(query_lower, sections)
-
-        # If it's Spa and asking about tyres
-        if target_circuit == 'spa' and _is_tyre_query(query_lower):
+    if target_circuits:
+        # Preserve exact deterministic guards for single-circuit or Spa tyre queries
+        if 'spa' in target_circuits and is_tyre and len(target_circuits) == 1:
             return _build_spa_tyre_response()
 
-        # If the circuit section lacks tyre data (e.g. Monza, Silverstone)
-        if not _has_tyre_data(circuit_section):
-            notice = (
-                f"\n\nNOTE: No tyre compound allocation or starting pressures are documented for "
-                f"{target_circuit.capitalize()}."
-            )
-            # If the user specifically asks about tyres, return only the notice
-            if _is_tyre_query(query_lower):
-                return notice.strip()
-            # If asking about aero/setup, return the section with the notice attached
-            return circuit_section + notice
+        matched_sections = []
+        for circuit in target_circuits:
+            circuit_section = _find_circuit_section(circuit, sections)
+            if circuit_section is None:
+                if is_tyre:
+                    return f"No notes documented for {circuit.capitalize()}."
+                continue
 
-        return circuit_section
+            if is_tyre and not _has_tyre_data(circuit_section):
+                return (
+                    f"NOTE: No tyre compound allocation or starting pressures are documented for "
+                    f"{circuit.capitalize()}."
+                )
+
+            if circuit_section not in matched_sections:
+                matched_sections.append(circuit_section)
+
+        # For non-tyre setup/aero/brake queries, also include top general keyword matches
+        if not is_tyre:
+            kw_result = _keyword_search(query_lower, sections)
+            if kw_result != "No matching notes found.":
+                for s in kw_result.split('\n\n---\n\n'):
+                    if s not in matched_sections:
+                        matched_sections.append(s)
+
+        if matched_sections:
+            return '\n\n---\n\n'.join(matched_sections)
 
     # Default keyword search for general setup, aero, or race strategy queries
     return _keyword_search(query_lower, sections)
@@ -234,12 +244,22 @@ def _read_openai_key() -> str | None:
     return os.environ.get('OPENAI_API_KEY')
 
 
+def _ollama_base_url() -> str:
+    # OLLAMA_HOST may be bare host[:port] as Ollama itself accepts it, e.g. "0.0.0.0:11434"
+    raw = os.environ.get('OLLAMA_HOST', '').strip().rstrip('/') or 'localhost:11434'
+    url = urlparse(raw if '://' in raw else f'http://{raw}')
+    host = 'localhost' if url.hostname in (None, '0.0.0.0') else url.hostname
+    if ':' in host:  # IPv6 literal
+        host = f'[{host}]'
+    return f'{url.scheme}://{host}:{url.port or 11434}'
+
+
 def _detect_backend() -> tuple:
     # Use local Ollama (Llama 3.1) if it is running, otherwise use OpenAI
     from openai import OpenAI
 
     # Try Ollama (OLLAMA_HOST is set to http://ollama:11434 in docker-compose)
-    ollama_host = os.environ.get('OLLAMA_HOST', 'http://localhost:11434').rstrip('/')
+    ollama_host = _ollama_base_url()
     try:
         r = requests.get(f'{ollama_host}/api/tags', timeout=2)
         if r.status_code == 200:
@@ -282,8 +302,35 @@ def _dispatch_tool(name: str, arguments_str: str, status_cb=None) -> str:
         return get_track_weather(args.get('track_name', ''))
     elif name == 'search_knowledge_base':
         return search_knowledge_base(args.get('query', ''))
-
+        
     return json.dumps({"error": f"Unknown tool: {name}"})
+
+
+def _extract_text_tool_calls(content: str) -> list[tuple[str, str]]:
+    """Parse raw JSON tool calls emitted as plain text by smaller models (e.g. Llama 3.1 8B)."""
+    if not content or '{' not in content:
+        return []
+
+    decoder = json.JSONDecoder()
+    calls = []
+    idx = 0
+    valid_names = {'search_knowledge_base', 'get_track_weather'}
+
+    while idx < len(content):
+        start = content.find('{', idx)
+        if start == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(content, start)
+            if isinstance(obj, dict) and obj.get('name') in valid_names:
+                params = obj.get('parameters') if 'parameters' in obj else obj.get('arguments', {})
+                args_str = params if isinstance(params, str) else json.dumps(params or {})
+                calls.append((obj['name'], args_str))
+            idx = end
+        except json.JSONDecodeError:
+            idx = start + 1
+
+    return calls
 
 
 def get_ai_response(message: str, history: list, status_callback=None) -> tuple[str, str]:
@@ -314,7 +361,7 @@ def get_ai_response(message: str, history: list, status_callback=None) -> tuple[
         # Check if the LLM wants to run functions
         if choice.finish_reason == 'tool_calls' and choice.message.tool_calls:
             print(f"LLM requested tool calls: {choice.message.tool_calls}")
-
+            
             tool_calls_list = []
             for tc in choice.message.tool_calls:
                 tool_calls_list.append({
@@ -325,21 +372,21 @@ def get_ai_response(message: str, history: list, status_callback=None) -> tuple[
                         "arguments": tc.function.arguments
                     }
                 })
-
+            
             messages.append({
                 "role": "assistant",
                 "content": choice.message.content,
                 "tool_calls": tool_calls_list
             })
-
+            
             # Execute tools one by one
             for tc in choice.message.tool_calls:
                 tool_name = tc.function.name
                 tool_args = tc.function.arguments
-
+                
                 print("tool:", tool_name, tool_args)
                 tool_result = _dispatch_tool(tool_name, tool_args, status_callback)
-
+                
                 # Deterministic check: if circuit tyres are not documented, return notice directly
                 if tool_result.startswith("NOTE: No tyre compound allocation or starting pressures are documented for"):
                     clean_msg = tool_result.replace("NOTE: ", "").strip()
@@ -357,8 +404,35 @@ def get_ai_response(message: str, history: list, status_callback=None) -> tuple[
                     "content": tool_result
                 })
         else:
+            content_text = choice.message.content or ""
+            text_calls = _extract_text_tool_calls(content_text)
+            if text_calls:
+                print(f"Parsed text-emitted tool calls: {text_calls}")
+                tool_outputs = []
+                for tool_name, tool_args in text_calls:
+                    print("tool (text fallback):", tool_name, tool_args)
+                    tool_result = _dispatch_tool(tool_name, tool_args, status_callback)
+
+                    if tool_result.startswith("NOTE: No tyre compound allocation or starting pressures are documented for"):
+                        return tool_result.replace("NOTE: ", "").strip(), backend_label
+                    if tool_result.startswith("## Spa-Francorchamps Tyre Specification"):
+                        return tool_result, backend_label
+
+                    tool_outputs.append(f"[{tool_name} result]:\n{tool_result}")
+
+                messages.append({"role": "assistant", "content": content_text})
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "Here are the tool results you requested:\n\n"
+                        + "\n\n".join(tool_outputs)
+                        + "\n\nNow answer the user's question concisely using only these verified results."
+                    )
+                })
+                continue
+
             print("Finished query loop.")
-            return choice.message.content or "No response generated.", backend_label
+            return content_text or "No response generated.", backend_label
 
     return "Maximum tool call rounds reached.", backend_label
 
@@ -377,7 +451,7 @@ class LLMWorkerThread(QThread):
     def run(self):
         try:
             response, backend = get_ai_response(
-                self.message,
+                self.message, 
                 self.history,
                 status_callback=self.status_updated.emit
             )

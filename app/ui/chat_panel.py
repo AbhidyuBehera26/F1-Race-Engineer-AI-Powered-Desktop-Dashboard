@@ -23,7 +23,7 @@ def _md_to_html(text: str) -> str:
         text
     )
     text = text.replace('\n', '<br>')
-    text = re.sub(r'<br>- ', '<br>• ', text)
+    text = re.sub(r'(^|<br>)[-*]\s+', r'\1• ', text)
     return text
 
 
@@ -259,7 +259,7 @@ class ChatPanel(QWidget):
         self.worker_thread.finished.connect(self._on_response)
         self.worker_thread.status_updated.connect(self._on_status)
         self.worker_thread.error_occurred.connect(self._on_error)
-
+        
         self.worker_thread.start()
 
     def _on_status(self, message: str):

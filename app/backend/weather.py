@@ -14,13 +14,29 @@ TRACK_COORDS = {
     'barcelona':   {'lat': 41.5700, 'lon':  2.2611},
 }
 
+CIRCUIT_ALIASES = {
+    'melbourne':    'australia',
+    'albertpark':   'australia',
+    'saopaulo':     'interlagos',
+    'brazil':       'interlagos',
+    'catalunya':    'barcelona',
+    'montmelo':     'barcelona',
+    'spain':        'barcelona',
+    'francorchamps':'spa',
+    'belgium':      'spa',
+    'montecarlo':   'monaco',
+    'sakhir':       'bahrain',
+}
+
 
 def get_track_weather(track_name: str) -> str:
     key = track_name.lower().replace(' ', '').replace('-', '')
+    key = CIRCUIT_ALIASES.get(key, key)
     
     matched = None
     for k in TRACK_COORDS:
-        if k in key or key in k:
+        # len check: an empty or 1-2 letter name would otherwise match the first circuit
+        if len(key) >= 3 and (k in key or key in k):
             matched = k
             break
 
