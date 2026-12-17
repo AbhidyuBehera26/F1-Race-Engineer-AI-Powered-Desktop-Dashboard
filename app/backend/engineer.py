@@ -122,7 +122,7 @@ def _build_spa_tyre_response(track_temp_override: float | None = None) -> str:
         weather_desc = f"Simulated track surface {track_temp:.1f} deg C"
 
     # Baseline Pirelli starting pressures
-    base_front = 25.0
+    base_front = 26.0
     base_rear = 24.5
 
     # Deterministic Python temperature correction
