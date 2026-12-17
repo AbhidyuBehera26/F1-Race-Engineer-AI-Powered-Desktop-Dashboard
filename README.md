@@ -80,13 +80,20 @@ F1-Race-Engineer-AI-Powered-Desktop-Dashboard/
 │   │   └── styles.qss                # Dark-mode stylesheet
 │   ├── knowledge_base.txt            # Circuit setup heuristics & tyre compound reference
 │   └── main.py                       # Application bootstrap and window initialization
+├── .github/
+│   └── workflows/
+│       └── tests.yml                 # GitHub Actions CI for unit tests
 ├── .gitignore                        # Git ignore rules for caches and keys
 ├── Dockerfile                        # Container definition (Python 3.11 + Xvfb for headless Qt)
 ├── docker-compose.yml                # Multi-container setup (Ollama + dashboard app)
 ├── eval_safeguards.py                # 12-question safeguard evaluation script
+├── pytest.ini                        # Pytest configuration and markers
 ├── requirements.txt                  # Python package requirements
 ├── run.py                            # Application entry launcher
-└── stints.py                         # Standalone stint analysis script
+├── stints.py                         # Standalone stint analysis script
+└── tests/
+    ├── test_guards.py                # 17 offline unit tests for circuit guards & Spa math
+    └── test_llm_eval.py              # Pytest wrapper for the 12 Ollama evaluation checks
 ```
 
 ---
@@ -144,7 +151,13 @@ To check whether the circuit guards and Python tyre calculations actually stoppe
 - **Before (original prompt-only version):** 2/12 passed, 10/12 failed (the model invented tyre compounds and PSI values on all 9 tyre questions).
 - **After (`app/backend/engineer.py`):** 10/12 passed, 2/12 failed.
 
-You can run the checks yourself with Ollama running:
+You can run the 17 offline unit tests (no Ollama needed, also run automatically in GitHub Actions) with:
+
+```bash
+pytest -m "not llm"
+```
+
+And you can run the 12-question LLM evaluation with Ollama running:
 
 ```bash
 python eval_safeguards.py
